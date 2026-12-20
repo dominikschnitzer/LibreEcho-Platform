@@ -2750,6 +2750,8 @@ def main() -> None:
                         help="external SquashFS AirPlay 2 feature payload")
     parser.add_argument("--airplay-payload-manifest", type=Path,
                         help="manifest for the external AirPlay 2 feature payload")
+    parser.add_argument("--local-only-skip-airplay", action="store_true",
+                        help="allow an omitted AirPlay feature only for a local development image")
     parser.add_argument("--tts-payload", type=Path,
                         help="external SquashFS two-voice TTS feature payload")
     parser.add_argument("--tts-payload-manifest", type=Path,
@@ -3029,14 +3031,20 @@ def main() -> None:
                 "ERROR: wakeword payload inputs are forbidden by feature_policy=redistributable"
             )
     elif args.feature_policy == "community-noncommercial":
+        if args.local_only_skip_airplay and (airplay_payload_enabled or airplay_legacy_enabled):
+            raise SystemExit("ERROR: local-only AirPlay omission conflicts with supplied AirPlay payloads")
+        if args.local_only_skip_airplay and args.update_channel != "dev":
+            raise SystemExit("ERROR: local-only AirPlay omission requires the dev update channel")
+        if args.local_only_skip_airplay and args.image_profile != "ota":
+            raise SystemExit("ERROR: local-only AirPlay omission requires the OTA image profile")
         if args.service_profile != "production":
             raise SystemExit(
                 "ERROR: community-noncommercial policy requires the production service profile"
             )
-        if not all((airplay_payload_enabled, tts_payload_enabled,
-                    wakeword_payload_enabled, stt_payload_enabled,
-                    assistant_payload_enabled)):
-            raise SystemExit("ERROR: community-noncommercial policy requires external AirPlay, TTS, wakeword, STT, and assistant payloads")
+        required_payloads = (tts_payload_enabled, wakeword_payload_enabled,
+                             stt_payload_enabled, assistant_payload_enabled)
+        if not all(required_payloads) or (not args.local_only_skip_airplay and not airplay_payload_enabled):
+            raise SystemExit("ERROR: community-noncommercial policy requires external AirPlay, TTS, wakeword, STT, and assistant payloads unless the local-only AirPlay omission is enabled")
         if airplay_legacy_enabled:
             raise SystemExit(
                 "ERROR: embedded AirPlay assets are forbidden by "

@@ -1013,6 +1013,11 @@ class SourceTests(unittest.TestCase):
         )
         self.assertIn("community-noncommercial feature policy manifest mismatch", verifier)
         self.assertIn("ui-services-community-noncommercial-with-wakeword", init)
+        self.assertIn("--local-only-skip-airplay", builder)
+        self.assertIn('args.update_channel != "dev"', builder)
+        self.assertIn('args.image_profile != "ota"', builder)
+        self.assertIn("local_only_skip_airplay", verifier)
+        self.assertIn('args.expected_image_profile == "ota"', verifier)
 
     def test_recovery_init_pin_matches_policy_source(self) -> None:
         init_hash = hashlib.sha256(
@@ -4036,7 +4041,8 @@ start_feature_service_if_enabled
         self.assertNotIn("pending_channel_race", fetcher)
         self.assertNotIn("migrate_pending_channel", fetcher)
         verifier = (TOOLS_DIR / "verify_recovery_image.py").read_text()
-        self.assertIn("args.expected_update_channel, args.expected_busybox_sha256", verifier)
+        self.assertIn("args.expected_update_channel, args.local_only_skip_airplay,", verifier)
+        self.assertIn("args.expected_busybox_sha256", verifier)
         self.assertIn("die update_channel_mismatch", updater)
 
     def test_ota_status_reports_effective_feature_payload_identity(self) -> None:

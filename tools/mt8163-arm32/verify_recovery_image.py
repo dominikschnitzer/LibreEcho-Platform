@@ -1300,6 +1300,7 @@ def validate_initramfs(ramdisk: bytes, manifest: dict[str, object],
                        expected_service_profile: str,
                        expected_feature_policy: str,
                        expected_update_channel: str,
+                       local_only_skip_airplay: bool,
                        expected_busybox_sha256: str,
                        expected_loader_sha256: str,
                        expected_bootctl_sha256: str,
@@ -2201,7 +2202,14 @@ def validate_initramfs(ramdisk: bytes, manifest: dict[str, object],
     elif expected_feature_policy == "community-noncommercial":
         if expected_service_profile != "production":
             fail("community-noncommercial feature policy manifest mismatch")
-        for feature in ("airplay", "tts", "wakeword", "stt", "assistant"):
+        if local_only_skip_airplay:
+            airplay = manifest.get("airplay", {"enabled": False})
+            if not isinstance(airplay, dict) or airplay.get("enabled") is not False:
+                fail("local-only AirPlay omission manifest mismatch: AirPlay is enabled")
+        features = ("tts", "wakeword", "stt", "assistant")
+        if not local_only_skip_airplay:
+            features = ("airplay",) + features
+        for feature in features:
             record = manifest.get(feature, {"enabled": False})
             if not isinstance(record, dict) or record.get("enabled") is not True:
                 fail(
@@ -2508,6 +2516,8 @@ def main() -> None:
     )
     parser.add_argument("--expected-update-channel", choices=("dev", "stable"),
                         required=True)
+    parser.add_argument("--local-only-skip-airplay", action="store_true",
+                        help="verify the explicit local-only AirPlay omission contract")
     parser.add_argument("--expected-busybox-sha256", required=True)
     parser.add_argument("--expected-musl-loader-sha256", required=True)
     parser.add_argument("--expected-bootctl-sha256", required=True)
@@ -2669,10 +2679,18 @@ def main() -> None:
     ):
         fail("physical boot envelope overlaps or is out of order")
 
+    if args.local_only_skip_airplay and not (
+        args.expected_feature_policy == "community-noncommercial" and
+        args.expected_service_profile == "production" and
+        args.expected_update_channel == "dev" and
+        args.expected_image_profile == "ota"
+    ):
+        fail("local-only AirPlay omission requires community-noncommercial production dev OTA policy")
     connectivity_enabled = validate_initramfs(
         ramdisk, manifest, schema_version, args.expected_image_profile,
         args.expected_service_profile, args.expected_feature_policy,
-        args.expected_update_channel, args.expected_busybox_sha256, args.expected_musl_loader_sha256,
+        args.expected_update_channel, args.local_only_skip_airplay,
+        args.expected_busybox_sha256, args.expected_musl_loader_sha256,
         args.expected_bootctl_sha256, args.expected_update_verifier_sha256,
         args.expected_ota_public_key_sha256, args.expected_adbd_sha256,
         args.expected_audio_probe_sha256,
