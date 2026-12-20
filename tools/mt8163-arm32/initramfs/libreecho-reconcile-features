@@ -18,6 +18,7 @@ INIT_ROOT=${FEATURE_RECONCILE_INIT_ROOT:-/etc/init.d}
 PROC_NET_UNIX=${FEATURE_RECONCILE_PROC_NET_UNIX:-/proc/net/unix}
 PROC_ROOT=${FEATURE_RECONCILE_PROC_ROOT:-/proc}
 MOUNTINFO_FILE=${FEATURE_RECONCILE_MOUNTINFO:-/proc/self/mountinfo}
+TARGET_MANIFEST=${FEATURE_RECONCILE_TARGET_MANIFEST:-/usr/local/sbin/libreecho-target-manifest}
 LOG_FILE=${FEATURE_RECONCILE_LOG_FILE:-/tmp/init.log}
 KMSG=${FEATURE_RECONCILE_KMSG:-/dev/kmsg}
 CONSOLE=${FEATURE_RECONCILE_CONSOLE:-/dev/console}
@@ -113,8 +114,33 @@ read_policy()
     esac
 }
 
+signed_generation_features()
+{
+    local current transaction generation manifest signature features
+    current=$DATA_ROOT/libreecho/update/current
+    [ -f "$current" ] && [ ! -L "$current" ] || return 1
+    transaction=$($BB cat "$current" 2>/dev/null) || return 1
+    case "$transaction" in
+        ''|.|..|*[!A-Za-z0-9._+~:-]*) return 1 ;;
+    esac
+    generation=$DATA_ROOT/libreecho/generations/$transaction
+    manifest=$generation/target.manifest
+    signature=$generation/target.manifest.sig
+    [ -f "$manifest" ] && [ ! -L "$manifest" ] || return 1
+    [ -f "$signature" ] && [ ! -L "$signature" ] || return 1
+    "$TARGET_MANIFEST" check "$manifest" "$signature" >/dev/null 2>&1 || return 1
+    features=$("$TARGET_MANIFEST" features "$manifest" 2>/dev/null) || return 1
+    case "$features" in
+        'airplay2 tts wakeword stt assistant'|'tts wakeword stt assistant')
+            printf '%s\n' "$features"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
 select_topology()
 {
+    local current signed_features selected feature
     ha_enabled=0
     voice_mode=local
     config=$DATA_ROOT/libreecho/config/web-config.json
@@ -154,6 +180,25 @@ select_topology()
                 persisted_features="stt airplay2 tts assistant"
                 ;;
         esac
+    fi
+
+    current=$DATA_ROOT/libreecho/update/current
+    if [ -e "$current" ] || [ -L "$current" ]; then
+        signed_features=$(signed_generation_features) || {
+            log feature-reconcile-invalid-signed-generation
+            return 1
+        }
+        selected=
+        for feature in $persisted_features; do
+            case " $signed_features " in
+                *" $feature "*) selected="$selected $feature" ;;
+            esac
+        done
+        [ -n "$selected" ] || {
+            log feature-reconcile-no-selected-generation-features
+            return 1
+        }
+        persisted_features=${selected# }
     fi
 }
 

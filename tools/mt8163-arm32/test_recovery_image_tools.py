@@ -2758,6 +2758,33 @@ class PolicyTests(unittest.TestCase):
                 "libreecho-sttd.init:start", "libreecho-airplayd.init:start",
                 "libreecho-ttsd.init:start", "libreecho-agentd.init:start"])
             self.assertEqual((data / "libreecho/config/web-config.json").read_text(), saved_custom)
+
+            generation = data / "libreecho/generations/txn-local-four-feature"
+            generation.mkdir(parents=True)
+            (generation / "target.manifest").write_text(
+                "feature_ids=tts,wakeword,stt,assistant\n")
+            (generation / "target.manifest.sig").write_text("verified-signature\n")
+            (data / "libreecho/update").mkdir()
+            (data / "libreecho/update/current").write_text("txn-local-four-feature\n")
+            target_tool = root / "target-manifest"
+            target_tool.write_text(
+                "#!/bin/sh\n"
+                "case \"$1\" in\n"
+                "  check) test -s \"$2\" && test -s \"$3\" ;;\n"
+                "  features) sed -n 's/^feature_ids=//p' \"$2\" | tr ',' ' ' ;;\n"
+                "  *) exit 2 ;;\n"
+                "esac\n"
+            )
+            target_tool.chmod(0o755)
+            env["FEATURE_RECONCILE_TARGET_MANIFEST"] = str(target_tool)
+            set_mounted("airplay2", False)
+            (root / "reconcile.log").write_text("")
+            actions.write_text("")
+            local_only = subprocess.run(["sh", str(helper)], env=env, check=False, timeout=10)
+            self.assertEqual(local_only.returncode, 0, local_only.stderr)
+            self.assertNotIn("libreecho-airplayd.init:start", actions.read_text().splitlines())
+            self.assertIn("libreecho-agentd.init:start", actions.read_text().splitlines())
+            self.assertNotIn("feature-reconcile-payload-missing:airplay2", (root / "reconcile.log").read_text())
             self.assertFalse((states / "esphomed").exists())
             (data / "libreecho/config/web-config.json").write_text('{"integrations":21}\n')
             (etc / "libreecho/feature-policy").write_text("redistributable\n")
