@@ -20,6 +20,7 @@ CONFIG_FILE=${CONFIG_FILE:-/data/libreecho/config/web-config.json}
 PENDING=$ROOT/pending
 fail() { printf 'ERROR:%s\n' "$1" >&2; exit 1; }
 value() { $BB sed -n "s/^$1=//p" "$2" 2>/dev/null | $BB head -n 1; }
+manifest_features() { value feature_ids "$1" | $BB tr ',' ' '; }
 valid_hash() { [ "${#1}" -eq 64 ] || return 1; case "$1" in *[!0-9a-f]*|'') return 1;; esac; }
 valid_uint() {
     local value=$1
@@ -242,7 +243,7 @@ verify_boot() {
 
 activate_generation() {
     local feature
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $(manifest_features "$MANIFEST"); do
         activate_feature "$feature"
     done
 }
@@ -324,7 +325,7 @@ verify_required_services() {
         case "$integrations" in ''|*[!0-9]*) integrations=0;; esac
     fi
     [ "$(value service_profile "$MANIFEST")" = production ] || return 0
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $(manifest_features "$MANIFEST"); do
         case "$feature" in
             airplay2) [ $((integrations & 16)) -ne 0 ] || continue;;
             tts|stt|assistant) [ $((integrations & 1)) -eq 0 ] || continue;;
@@ -353,7 +354,7 @@ activate() {
 # down.  Signature and hash checks stay mandatory where bytes arrive from the
 # network (assemble/https-client) and for an OTA candidate (activate/commit).
 activate_committed() {
-    local feature warned=0
+    local feature features warned=0
     [ -e "$ROOT/current" ] || return 0
     read_pointer current
     MANIFEST=$GENERATIONS/$TX/target.manifest
@@ -361,7 +362,14 @@ activate_committed() {
     ( verify_generation ) || { printf 'WARN:generation-modified\n' >&2; warned=1; }
     ( read_bcb; SLOT=$SELECTED; verify_boot committed-boot-hash ) ||
         { printf 'WARN:boot-image-modified\n' >&2; warned=1; }
-    for feature in airplay2 tts wakeword stt assistant; do
+    if "${TARGET_MANIFEST:-/usr/local/sbin/libreecho-target-manifest}" check "$MANIFEST" "$GENERATIONS/$TX/target.manifest.sig" >/dev/null 2>&1; then
+        features=$(manifest_features "$MANIFEST")
+    else
+        # A modified committed manifest cannot choose paths for activation.
+        features='airplay2 tts wakeword stt assistant'
+        warned=1
+    fi
+    for feature in $features; do
         ( activate_feature "$feature" ) || { printf 'WARN:feature-%s-unavailable\n' "$feature" >&2; warned=1; }
     done
     [ "$warned" = 0 ] || printf 'COMMITTED_ACTIVATED_WITH_WARNINGS\n'
@@ -524,7 +532,7 @@ provenance() {
     [ "$($BB cat "$directory/COMPLETE")" = "$digest" ] || fail provenance-complete-mismatch
     [ "$(value transaction_id "$MANIFEST")" = "$TX" ] || fail provenance-installed-transaction-mismatch
     output="schema=libreecho-feature-provenance-v3\ngeneration=$TX\ntarget_manifest_sha256=$digest"
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $(manifest_features "$MANIFEST"); do
         for kind in payload manifest; do
             if [ "$kind" = payload ]; then file=payload.squashfs; field=sha256; else file=manifest.json; field=manifest_sha256; fi
             regular "$directory/features/$feature/$file" "provenance-$feature-$kind"

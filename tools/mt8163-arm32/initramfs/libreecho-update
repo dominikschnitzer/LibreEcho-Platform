@@ -535,8 +535,11 @@ feature_status()
     for path in "$GENERATIONS" "$GENERATIONS/$current" "$FEATURE_ROOT"; do
         [ ! -L "$path" ] || return 1
     done
+    manifest=$GENERATIONS/$current/target.manifest
+    signature=$GENERATIONS/$current/target.manifest.sig
+    "${TARGET_MANIFEST:-/usr/local/sbin/libreecho-target-manifest}" check "$manifest" "$signature" >/dev/null 2>&1 || return 1
     printf 'generation=%s\n' "$current"
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $(${TARGET_MANIFEST:-/usr/local/sbin/libreecho-target-manifest} features "$manifest" 2>/dev/null); do
         case "$feature" in
             airplay2) daemon=libreecho-audio-engine ;;
             tts) daemon=libreecho-ttsd ;;

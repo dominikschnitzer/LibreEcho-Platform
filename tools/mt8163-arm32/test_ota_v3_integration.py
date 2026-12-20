@@ -64,6 +64,9 @@ class UpdaterTests(grammar.SignedFixture):
             old = self.data / 'libreecho/features' / f
             old.mkdir(parents=True)
             (old / 'payload.squashfs').write_bytes(b'legacy')
+        p, signature = self.signed(self.text)
+        (self.data / 'libreecho/generations/test-target/target.manifest').write_bytes(p.read_bytes())
+        (self.data / 'libreecho/generations/test-target/target.manifest.sig').write_bytes(signature.read_bytes())
         self.control_file('current').write_text('test-target\n')
         script = self.script('feature_status')
         result = subprocess.run(['/bin/busybox', 'sh', str(script)], env=self.env, capture_output=True, text=True)
@@ -74,6 +77,35 @@ class UpdaterTests(grammar.SignedFixture):
         result = subprocess.run(['/bin/busybox', 'sh', str(script)], env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(hashlib.sha256(b'legacy').hexdigest(), result.stdout)
+
+    def test_local_four_feature_generation_assembles_and_reports_only_enabled_features(self):
+        features = ('tts', 'wakeword', 'stt', 'assistant')
+        release = 'radar-puffin-build-abcdef0-0123456789abcdef-fedcba9876543210'
+        self.text = grammar.manifest(features=features, release=release).replace(
+            'boot_sha256=' + 'a' * 64, 'boot_sha256=' + hashlib.sha256(self.boot).hexdigest())
+        p, signature = self.signed(self.text)
+        cache = self.update / 'asset-cache'; cache.mkdir(exist_ok=True)
+        for feature in features:
+            for content in (('payload:' + feature).encode(), ('manifest:' + feature).encode()):
+                (cache / (hashlib.sha256(content).hexdigest() + '.part')).write_bytes(content)
+        generations = self.data / 'libreecho/generations'
+        self.env.update(ROOT=str(self.update), GENERATIONS=str(generations),
+                        GENERATION_TOOL=str(TOOLS / 'initramfs/libreecho-generation'),
+                        SPACE_RESERVE_BYTES='0')
+        result = subprocess.run(['/bin/busybox', 'sh', self.env['GENERATION_TOOL'],
+                                 'assemble', str(p), str(signature)], env=self.env,
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        generation = generations / 'test-target'
+        self.assertEqual({path.name for path in (generation / 'features').iterdir()}, set(features))
+        self.control_file('current').write_text('test-target\n')
+        script = self.script('feature_status')
+        status = subprocess.run(['/bin/busybox', 'sh', str(script)], env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertIn('feature_tts_effective=present', status.stdout)
+        self.assertIn('feature_assistant_effective=present', status.stdout)
+        self.assertNotIn('feature_airplay2_', status.stdout)
 
     def test_normal_inspect_accepts_signed_v3(self):
         result = self.inspect(self.text)

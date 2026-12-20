@@ -32,6 +32,7 @@ fail() {
     exit 1
 }
 value() { $BB sed -n "s/^$1=//p" "$2" 2>/dev/null | $BB head -n 1; }
+manifest_features() { value feature_ids "$1" | $BB tr ',' ' '; }
 valid_hash() { [ "${#1}" -eq 64 ] || return 1; case "$1" in *[!0-9a-f]*|'') return 1;; esac; }
 valid_uint() {
     local value=$1
@@ -177,7 +178,7 @@ verify_tree() {
 features
 target.manifest
 target.manifest.sig'
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $(manifest_features "$manifest"); do
         expected="$expected
 features/$feature
 features/$feature/manifest.json
@@ -272,7 +273,7 @@ trim_evidence() {
 reclaim_space() {
     local manifest=$1 wanted=' ' feature entry name
     [ ! -e "$ROOT/install.lock" ] && [ ! -L "$ROOT/install.lock" ] || return 0
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $(manifest_features "$manifest"); do
         wanted="$wanted$(value "feature_${feature}_sha256" "$manifest") $(value "feature_${feature}_manifest_sha256" "$manifest") "
     done
     for entry in "$ROOT/asset-cache"/*.part; do
@@ -331,7 +332,7 @@ assemble() {
         $BB rm -rf "$partial" || fail partial-discard
     fi
     safe_path "$ROOT/asset-cache"; $BB mkdir -p "$ROOT/asset-cache" || fail cache-create
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $(manifest_features "$manifest"); do
         for kind in payload manifest; do
             if [ "$kind" = payload ]; then file=payload.squashfs; size=size; digest=sha256
             else file=manifest.json; size=manifest_size; digest=manifest_sha256; fi
@@ -366,7 +367,7 @@ assemble() {
     $BB mkdir -p "$partial/features" || fail partial-create
     atomic_copy "$manifest" "$partial/target.manifest"
     atomic_copy "$signature" "$partial/target.manifest.sig"
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $(manifest_features "$manifest"); do
         $BB mkdir "$partial/features/$feature" || fail feature-create
         for kind in payload manifest; do
             if [ "$kind" = payload ]; then file=payload.squashfs; asset=asset; size=size; digest=sha256

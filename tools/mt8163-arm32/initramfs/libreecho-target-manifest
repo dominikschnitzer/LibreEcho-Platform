@@ -27,6 +27,20 @@ load_image_target()
 
 fail() { printf 'ERROR:%s\n' "$1" >&2; exit 1; }
 value() { $BB sed -n "s/^$1=//p" "$2" 2>/dev/null | $BB head -n 1; }
+manifest_features() {
+    local ids channel release
+    ids=$(value feature_ids "$1")
+    channel=$(value update_channel "$1")
+    release=$(value release "$1")
+    case "$ids" in
+        airplay2,tts,wakeword,stt,assistant) printf '%s\n' 'airplay2 tts wakeword stt assistant';;
+        tts,wakeword,stt,assistant)
+            [ "$channel" = dev ] || return 1
+            printf '%s\n' "$release" | $BB grep -Eq '^radar-puffin-build-[0-9a-f]{7}-[0-9a-f]{16}-[0-9a-f]{16}$' || return 1
+            printf '%s\n' 'tts wakeword stt assistant';;
+        *) return 1;;
+    esac
+}
 valid_hash() { [ "${#1}" -eq 64 ] || return 1; case "$1" in *[!0-9a-f]*|'') return 1;; esac; }
 valid_uint() {
     local value=$1
@@ -111,8 +125,10 @@ check_manifest() {
     [ "$($BB stat -c %s "$manifest")" -le 32768 ] || fail manifest-size
     "$VERIFY" "$PUBLIC_KEY" "$manifest" "$signature" >/dev/null 2>&1 || fail manifest-signature
     case "$(value format "$manifest")" in libreecho-ota-v1|libreecho-ota-v2) fail legacy_manifest_unsupported;; esac
+    local features
+    features=$(manifest_features "$manifest") || fail feature-set
     expected='format manifest_version board soc architecture image_profile transaction_type transaction_id release version update_channel service_profile minimum_updater_schema commit_policy boot_filename boot_size boot_sha256 feature_ids'
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $features; do
         for suffix in asset size sha256 manifest_asset manifest_size manifest_sha256 daemon_path daemon_sha256; do
             expected="$expected feature_${feature}_${suffix}"
         done
@@ -148,8 +164,7 @@ check_manifest() {
     [ "$(value boot_size "$manifest")" = 16777216 ] || fail boot-size
     valid_hash "$(value boot_sha256 "$manifest")" || fail boot-hash
     valid_uint "$(value config_schema "$manifest")" || fail config-schema
-    [ "$(value feature_ids "$manifest")" = airplay2,tts,wakeword,stt,assistant ] || fail feature-set
-    for feature in airplay2 tts wakeword stt assistant; do
+    for feature in $features; do
         for suffix in size manifest_size; do
             field_value=$(value "feature_${feature}_${suffix}" "$manifest")
             valid_uint "$field_value" && [ "$field_value" -gt 0 ] || fail feature-size
@@ -171,5 +186,6 @@ check_manifest() {
 }
 case "${1:-}" in
     check) [ "$#" = 3 ] || fail usage; check_manifest "$2" "$3";;
+    features) [ "$#" = 2 ] || fail usage; manifest_features "$2" || fail feature-set;;
     *) fail usage;;
 esac

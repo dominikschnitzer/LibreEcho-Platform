@@ -13,17 +13,17 @@ FEATURES = ('airplay2', 'tts', 'wakeword', 'stt', 'assistant')
 DAEMONS = ('libreecho-audio-engine', 'libreecho-ttsd', 'libreecho-waked', 'libreecho-sttd', 'libreecho-agentd')
 
 
-def manifest(assets=None, tx='test-target'):
-    assets = assets or {f: (('payload:' + f).encode(), ('manifest:' + f).encode()) for f in FEATURES}
+def manifest(assets=None, tx='test-target', features=FEATURES, release='radar-puffin-v0.14.0-test', channel='dev'):
+    assets = assets or {f: (('payload:' + f).encode(), ('manifest:' + f).encode()) for f in features}
     rows = [('format', 'libreecho-ota-v3'), ('manifest_version', '1'),
             ('board', 'radar_puffin'), ('soc', 'mt8163'), ('architecture', 'armv7'),
             ('image_profile', 'ota'), ('transaction_type', 'system'), ('transaction_id', tx),
-            ('release', 'radar-puffin-v0.14.0-test'), ('version', '0.14.0'),
-            ('update_channel', 'dev'), ('service_profile', 'production'),
+            ('release', release), ('version', '0.14.0'),
+            ('update_channel', channel), ('service_profile', 'production'),
             ('minimum_updater_schema', '3'), ('commit_policy', 'after-slot-confirm'),
             ('boot_filename', 'boot.img'), ('boot_size', '16777216'),
-            ('boot_sha256', 'a' * 64), ('feature_ids', ','.join(FEATURES))]
-    for f, daemon in zip(FEATURES, DAEMONS):
+            ('boot_sha256', 'a' * 64), ('feature_ids', ','.join(features))]
+    for f, daemon in zip(features, (dict(zip(FEATURES, DAEMONS))[f] for f in features)):
         p, m = assets[f]
         ph, mh = hashlib.sha256(p).hexdigest(), hashlib.sha256(m).hexdigest()
         rows.extend((('feature_' + f + '_' + k, str(v)) for k, v in (
@@ -92,6 +92,28 @@ class ManifestTests(SignedFixture):
         exact = ','.join(FEATURES)
         for wrong in ('airplay2,tts,wakeword,stt', exact + ',extra', ','.join(reversed(FEATURES))):
             self.assertNotEqual(self.check(manifest().replace('feature_ids=' + exact, 'feature_ids=' + wrong)).returncode, 0)
+
+    def test_accepts_local_dev_build_without_airplay(self):
+        features = ('tts', 'wakeword', 'stt', 'assistant')
+        release = 'radar-puffin-build-abcdef0-0123456789abcdef-fedcba9876543210'
+        text = manifest(features=features, release=release)
+        result = self.check(text)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listed = subprocess.run(['/bin/busybox', 'sh', str(PARSER), 'features',
+                                 str(self.root / 'target.manifest')],
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(listed.stdout.strip(), 'tts wakeword stt assistant')
+
+    def test_rejects_local_dev_subset_for_stable_and_malformed_releases(self):
+        features = ('tts', 'wakeword', 'stt', 'assistant')
+        valid_release = 'radar-puffin-build-abcdef0-0123456789abcdef-fedcba9876543210'
+        for release, channel in ((valid_release, 'stable'),
+                                 ('radar-puffin-v0.14.0', 'dev'),
+                                 ('radar-puffin-build-short-0123456789abcdef-fedcba9876543210', 'dev')):
+            with self.subTest(release=release, channel=channel):
+                self.assertNotEqual(self.check(manifest(features=features, release=release,
+                                                        channel=channel)).returncode, 0)
 
     def test_rejects_v2_format(self):
         result = self.check(manifest().replace('libreecho-ota-v3', 'libreecho-ota-v2'))
